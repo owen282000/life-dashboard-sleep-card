@@ -109,8 +109,23 @@ title: Last night
 | `type` | yes | `custom:life-dashboard-sleep-card` |
 | `entity` | yes | A sensor with sleep stages, in either shape above |
 | `title` | no | Text above the time asleep |
+| `score_entity` | no | A sensor with a sleep score from 0 to 100, shown as a ring next to the time asleep |
+| `score_thresholds` | no | Where the middle and the high color start, `[60, 80]` by default. `[]` for a ring without color |
 
 Language, time format and time zone follow your Home Assistant profile.
+
+### Sleep score
+
+The card doesn't rate a night itself. If you have a score of your own, such as a template sensor or the score of a ring or a sleep mat, set `score_entity` and the card draws a ring that fills with the score, with the whole number inside it. When that sensor has a `label` or `quality` attribute with text, the card shows that wording under the time asleep. A sensor that is unavailable or has no number shows nothing.
+
+```yaml
+type: custom:life-dashboard-sleep-card
+entity: sensor.your_phone_last_sleep_asleep
+score_entity: sensor.your_sleep_score
+score_thresholds: [60, 80]
+```
+
+The ring takes its color from the band the score is in: below 60 low, 60 to 79 middle, 80 and up high. `score_thresholds` moves those two borders and takes two rising numbers from 0 to 100; anything else falls back to the default. With `score_thresholds: []` the ring has no band color. The visual editor has the same: once a score sensor is picked, a switch for the color and the two borders.
 
 ## Already use the Home Assistant Companion app?
 
@@ -123,9 +138,9 @@ The sensor's state is in minutes and the card doesn't use it: time asleep comes 
 
 Home Assistant's Companion app for iOS has no timeline of stages, so the card cannot draw a night from it. On an iPhone, use the Life Dashboard app and integration.
 
-## Stage colors
+## Colors
 
-The colors are CSS variables, so a theme can set them.
+The colors are CSS variables, so a theme can set them. The score colors follow your theme's error, warning and success colors unless you set them.
 
 | Variable | Default |
 | --- | --- |
@@ -134,6 +149,10 @@ The colors are CSS variables, so a theme can set them.
 | `--life-dashboard-sleep-light` | `#3d97e8` |
 | `--life-dashboard-sleep-deep` | `#5157cf` |
 | `--life-dashboard-sleep-neutral` | `#8b94a8` |
+| `--life-dashboard-sleep-score-low` | `--error-color`, or `#db4437` |
+| `--life-dashboard-sleep-score-mid` | `--warning-color`, or `#ffa600` |
+| `--life-dashboard-sleep-score-high` | `--success-color`, or `#43a047` |
+| `--life-dashboard-sleep-score` | The text color, for a ring without bands |
 
 ## Part of Life Dashboard
 

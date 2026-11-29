@@ -6,6 +6,10 @@ All notable changes to this card are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `score_entity` shows a sleep score from a sensor of your own as a ring next to the time asleep, colored by band with `score_thresholds`, asked for by @palinkas-jo-reggelt in [#8](https://github.com/owen282000/life-dashboard-sleep-card/issues/8)
+
 ## [1.0.0] - 2026-11-09
 
 ### Added

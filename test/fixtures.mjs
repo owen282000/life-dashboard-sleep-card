@@ -216,6 +216,15 @@ const hostileNight = {
   },
 };
 
+// A score from the user's own sensor, such as a template sensor.
+export function scoreSensor(state = "67", attributes = {}) {
+  return {
+    entity_id: "sensor.sample_sleep_score",
+    state,
+    attributes: { friendly_name: "Sleep score", ...attributes },
+  };
+}
+
 export const nights = {
   android: androidNight,
   iphone: iphoneNight,
