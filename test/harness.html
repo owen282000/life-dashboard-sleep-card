@@ -28,7 +28,7 @@
 </head>
 <body>
 <script type="module">
-  import { nights } from "./fixtures.mjs";
+  import { nights, scoreSensor } from "./fixtures.mjs";
   import "../dist/life-dashboard-sleep-card.js";
 
   class FakeHaCard extends HTMLElement {
@@ -64,6 +64,13 @@
   function mount(nightId, width, config = {}) {
     const night = nights[nightId];
     const states = { [night.state.entity_id]: night.state };
+    if (params.has("score")) {
+      const score = scoreSensor(params.get("score"), params.get("label") ? { label: params.get("label") } : {});
+      states[score.entity_id] = score;
+      config = { score_entity: score.entity_id, ...config };
+      // ?thresholds=50,75 sets the bands, an empty ?thresholds= switches them off.
+      if (params.has("thresholds")) config.score_thresholds = params.get("thresholds").split(",").filter(Boolean).map(Number);
+    }
     const card = document.createElement("life-dashboard-sleep-card");
     card.setConfig({ entity: night.state.entity_id, ...config });
     const slot = document.createElement("div");
@@ -213,6 +220,74 @@
     mismatch.hass = makeHass({ [nights.companionNoTimeline.state.entity_id]: nights.companionNoTimeline.state });
     check("unequal lists show the empty state", mismatch.shadowRoot.querySelector(".empty-figure")?.textContent === "No sleep stages yet", mismatch.shadowRoot.querySelector(".empty-figure")?.textContent);
 
+    // A score from the user's own sensor, next to the night.
+    const iphoneState = nights.iphone.state;
+    const plain = document.createElement("life-dashboard-sleep-card");
+    makeRow(360).append(plain);
+    plain.setConfig({ entity: iphoneState.entity_id });
+    plain.hass = makeHass({ [iphoneState.entity_id]: iphoneState });
+    await frame();
+    const plainHead = plain.shadowRoot.querySelector(".head").innerHTML;
+    const plainLabel = plain.shadowRoot.querySelector('[role="group"]').getAttribute("aria-label");
+    for (const [name, sensor] of [["unavailable", scoreSensor("unavailable")], ["unknown", scoreSensor("unknown")], ["not a number", scoreSensor("good")], ["missing", null]]) {
+      const c = document.createElement("life-dashboard-sleep-card");
+      makeRow(360).append(c);
+      c.setConfig({ entity: iphoneState.entity_id, score_entity: "sensor.sample_sleep_score" });
+      c.hass = makeHass({ [iphoneState.entity_id]: iphoneState, ...(sensor ? { [sensor.entity_id]: sensor } : {}) });
+      await frame();
+      check(`score sensor that is ${name} leaves the card as it was`, c.shadowRoot.querySelector(".head").innerHTML === plainHead && c.shadowRoot.querySelector('[role="group"]').getAttribute("aria-label") === plainLabel && !c.shadowRoot.querySelector(".score"));
+    }
+    {
+      for (const width of [620, 360, 240]) {
+        const c = document.createElement("life-dashboard-sleep-card");
+        makeRow(width).append(c);
+        const sensor = scoreSensor("140", { label: '<img src=x onerror="window.__pwned=1"> and a very long label that goes on' });
+        c.setConfig({ entity: iphoneState.entity_id, score_entity: sensor.entity_id });
+        c.hass = makeHass({ [iphoneState.entity_id]: iphoneState, [sensor.entity_id]: sensor });
+        await frame();
+        const root = c.shadowRoot.querySelector(".root");
+        const node = c.shadowRoot.querySelector(".score");
+        const when = c.shadowRoot.querySelector(".when").getBoundingClientRect();
+        const box = root.getBoundingClientRect();
+        check(`score at ${width}px clamps, stays inside the card and keeps a hostile label as text`, node && node.textContent === "100" && root.scrollWidth <= root.clientWidth + 1 && when.right <= box.right + 1 && when.left >= box.left - 1 && c.shadowRoot.querySelectorAll("img").length === 0 && window.__pwned === undefined, `${root.scrollWidth}/${root.clientWidth}`);
+      }
+    }
+    const scored = document.createElement("life-dashboard-sleep-card");
+    makeRow(520).append(scored);
+    const fair = scoreSensor("66.6", { label: "Fair" });
+    scored.setConfig({ entity: iphoneState.entity_id, score_entity: fair.entity_id });
+    scored.hass = makeHass({ [iphoneState.entity_id]: iphoneState, [fair.entity_id]: fair });
+    await frame();
+    const scoreNode = scored.shadowRoot.querySelector(".score");
+    check("score has a tooltip and a spoken label that name the sensor", scoreNode?.getAttribute("aria-label") === "Sleep score 67 of 100, from Sleep score. Fair" && scoreNode.title === scoreNode.getAttribute("aria-label") && scoreNode.getAttribute("role") === "img", scoreNode?.getAttribute("aria-label"));
+    check("score shows the sensor's own label", scored.shadowRoot.querySelector(".score-label")?.textContent.includes("Fair"));
+    check("summary for screen readers includes the score", scored.shadowRoot.querySelector('[role="group"]').getAttribute("aria-label").endsWith("Sleep score 67 of 100, from Sleep score. Fair"));
+    const scoredRenders = scored._renders;
+    scored.hass = makeHass({ [iphoneState.entity_id]: iphoneState, [fair.entity_id]: { ...fair, attributes: { ...fair.attributes, icon: "mdi:sleep" } } });
+    check("no re-render when the score sensor changes something the card does not show", scored._renders === scoredRenders);
+    scored.hass = makeHass({ [iphoneState.entity_id]: iphoneState, [fair.entity_id]: scoreSensor("71") });
+    check("re-render when the score changes", scored._renders === scoredRenders + 1 && scored.shadowRoot.querySelector(".score").textContent === "71" && !scored.shadowRoot.querySelector(".score-label"));
+
+    const ringOf = async (value, thresholds) => {
+      const c = document.createElement("life-dashboard-sleep-card");
+      makeRow(520).append(c);
+      const sensor = scoreSensor(String(value));
+      c.setConfig({ entity: iphoneState.entity_id, score_entity: sensor.entity_id, ...(thresholds === undefined ? {} : { score_thresholds: thresholds }) });
+      c.hass = makeHass({ [iphoneState.entity_id]: iphoneState, [sensor.entity_id]: sensor });
+      await frame();
+      const node = c.shadowRoot.querySelector(".score");
+      return { node, fill: getComputedStyle(node.querySelector(".score-fill")).stroke, track: getComputedStyle(node.querySelector(".score-track")).stroke, ink: getComputedStyle(node).color, text: getComputedStyle(c.shadowRoot.querySelector(".figure")).color };
+    };
+    const low = await ringOf(45);
+    const mid = await ringOf(67);
+    const high = await ringOf(88);
+    const off = await ringOf(67, []);
+    const custom = await ringOf(67, [30, 50]);
+    check("each band has its own ring color", low.node.classList.contains("score-low") && mid.node.classList.contains("score-mid") && high.node.classList.contains("score-high") && new Set([low.fill, mid.fill, high.fill, off.fill]).size === 4, [low.fill, mid.fill, high.fill, off.fill].join(" "));
+    check("the number stays in the text color and the track stays neutral in every band", [low, mid, high, off].every((r) => r.ink === r.text && r.track === off.track && r.fill !== r.track) && mid.node.textContent === "67");
+    check("an empty thresholds list draws the neutral ring", off.node.className === "score" && off.fill === off.ink, off.fill);
+    check("thresholds from the config move the bands", custom.node.classList.contains("score-high"));
+
     // Picker support and editor.
     const Card = customElements.get("life-dashboard-sleep-card");
     const stub = Card.getStubConfig(makeHass({ "sensor.a": { entity_id: "sensor.a", state: "1", attributes: {} }, [denseState.entity_id]: denseState }));
@@ -227,6 +302,25 @@
     try { document.createElement("life-dashboard-sleep-card").setConfig({}); } catch { threw = true; }
     check("setConfig rejects a config without entity", threw);
 
+    // Without ha-form the editor falls back to plain inputs with the same rules.
+    let plainSaved = null;
+    const plainEditor = Card.getConfigElement();
+    document.body.append(plainEditor);
+    plainEditor.addEventListener("config-changed", (e) => { plainSaved = e.detail.config; plainEditor.setConfig(plainSaved); });
+    plainEditor.setConfig({ entity: denseState.entity_id, score_entity: "sensor.sample_sleep_score", score_thresholds: [50, 75] });
+    const inputs = () => [...plainEditor.shadowRoot.querySelectorAll("input")];
+    const type = (input, value) => { if (input.type === "checkbox") input.checked = value; else input.value = value; input.dispatchEvent(new Event("change")); };
+    check("plain editor shows the switch and both borders", inputs().map((i) => i.type).join() === "text,text,text,checkbox,number,number" && inputs()[3].checked && inputs()[4].value === "50" && inputs()[5].value === "75", inputs().map((i) => i.type).join());
+    type(inputs()[4], "90");
+    check("plain editor reports a low border above the high one and saves nothing", JSON.stringify(plainSaved.score_thresholds) === "[50,75]" && plainEditor.shadowRoot.querySelector('[role="alert"]').textContent === "Must be higher than the low value" && inputs()[4].value === "90");
+    type(inputs()[4], "60"); type(inputs()[5], "80");
+    check("plain editor leaves default borders out of the config", !("score_thresholds" in plainSaved) && plainEditor.shadowRoot.querySelector('[role="alert"]').textContent === "", JSON.stringify(plainSaved));
+    type(inputs()[3], false);
+    check("plain editor switch off writes an empty list and disables the borders", JSON.stringify(plainSaved.score_thresholds) === "[]" && inputs()[4].disabled && inputs()[5].disabled);
+    type(inputs()[2], "");
+    check("plain editor without a score sensor disables the switch", inputs()[3].disabled);
+    plainEditor.remove();
+
     let changed = null;
     class FakeHaForm extends HTMLElement {}
     customElements.define("ha-form", FakeHaForm);
@@ -236,12 +330,43 @@
     editor.hass = makeHass({ [denseState.entity_id]: denseState, [nights.companion.state.entity_id]: nights.companion.state, "sensor.plain": { entity_id: "sensor.plain", state: "1", attributes: {} } });
     editor.addEventListener("config-changed", (e) => { changed = e.detail.config; });
     const form = editor.shadowRoot.querySelector("ha-form");
-    check("editor renders ha-form with entity and title fields", form && form.schema.map((s) => s.name).join() === "entity,title", form?.schema?.map((s) => s.name));
+    check("editor renders ha-form with entity, title and score fields", form && form.schema.map((s) => s.name).join() === "entity,title,score_entity", form?.schema?.map((s) => s.name));
+    check("score sensor is optional and any sensor can be picked", !form.schema[2].required && form.schema[2].selector.entity.domain === "sensor" && form.computeLabel(form.schema[2]) === "Sleep score sensor (optional)", form.computeLabel(form.schema[2]));
     check("editor hands hass and data to ha-form", form.hass === editor._hass && form.data.entity === denseState.entity_id);
     const picked = form.schema[0].selector.entity.include_entities || [];
     check("entity picker lists either shape and no other sensors", picked.includes(denseState.entity_id) && picked.includes(nights.companion.state.entity_id) && !picked.includes("sensor.plain"), picked.join());
     form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { title: "Night" } } }));
     check("editor emits config-changed", changed?.title === "Night" && changed.entity === denseState.entity_id, JSON.stringify(changed));
+
+    // Thresholds in the editor: a switch and two borders, written back as one list.
+    let saved = null;
+    const scoreEditor = Card.getConfigElement();
+    document.body.append(scoreEditor);
+    scoreEditor.addEventListener("config-changed", (e) => { saved = e.detail.config; scoreEditor.setConfig(saved); });
+    scoreEditor.setConfig({ entity: denseState.entity_id, score_entity: "sensor.sample_sleep_score" });
+    scoreEditor.hass = makeHass({ [denseState.entity_id]: denseState });
+    const scoreForm = scoreEditor.shadowRoot.querySelector("ha-form");
+    const names = () => scoreForm.schema.map((s) => s.name).join();
+    const send = (value) => scoreForm.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...scoreForm.data, ...value } } }));
+    check("editor without a score sensor has no threshold fields", form.schema.length === 3);
+    check("editor with a score sensor shows the switch and both borders at their defaults", names() === "entity,title,score_entity,score_color,score_low,score_high" && scoreForm.data.score_color === true && scoreForm.data.score_low === 60 && scoreForm.data.score_high === 80, names());
+    check("border fields are whole numbers from 0 to 100", JSON.stringify(scoreForm.schema[4].selector.number) === '{"min":0,"max":100,"step":1,"mode":"box"}' && scoreForm.computeLabel(scoreForm.schema[3]) === "Color by score" && scoreForm.computeLabel(scoreForm.schema[4]) === "Low below" && scoreForm.computeLabel(scoreForm.schema[5]) === "High from");
+    send({ title: "Night" });
+    check("default borders stay out of the config", saved.title === "Night" && !("score_thresholds" in saved) && !("score_low" in saved) && !("score_color" in saved), JSON.stringify(saved));
+    send({ score_low: 50, score_high: 75 });
+    check("borders of your own are written as one list", JSON.stringify(saved.score_thresholds) === "[50,75]" && !("score_low" in saved), JSON.stringify(saved));
+    send({ score_low: 90 });
+    check("a low border above the high one is reported, kept in the form and not saved", JSON.stringify(saved.score_thresholds) === "[50,75]" && scoreForm.error?.score_high === "editorThresholdError" && scoreForm.computeError(scoreForm.error.score_high) === "Must be higher than the low value" && scoreForm.data.score_low === 90 && scoreForm.data.score_high === 75, JSON.stringify([saved.score_thresholds, scoreForm.error, scoreForm.data.score_low]));
+    send({ score_low: undefined });
+    check("an emptied border is reported too", scoreForm.error?.score_high === "editorThresholdError" && JSON.stringify(saved.score_thresholds) === "[50,75]");
+    send({ score_low: 60, score_high: 80 });
+    check("back at the defaults the list leaves the config and the error clears", !("score_thresholds" in saved) && scoreForm.error === undefined, JSON.stringify(saved));
+    send({ score_color: false });
+    check("switch off writes an empty list and hides the borders", JSON.stringify(saved.score_thresholds) === "[]" && names() === "entity,title,score_entity,score_color" && scoreForm.data.score_color === false, names());
+    send({ score_color: true });
+    check("switch on brings the default borders back", !("score_thresholds" in saved) && names().endsWith("score_low,score_high"));
+    scoreEditor.setConfig({ entity: denseState.entity_id, score_entity: "sensor.sample_sleep_score", score_thresholds: [40, 70] });
+    check("borders from YAML show in the editor", scoreForm.data.score_low === 40 && scoreForm.data.score_high === 70 && JSON.stringify(scoreForm.data.score_thresholds) === "[40,70]");
 
     const fails = out.filter((r) => !r.ok);
     const pre = document.createElement("pre");
@@ -252,6 +377,16 @@
 
   if (params.has("check")) {
     runChecks();
+  } else if (params.has("editor")) {
+    // The editor's own fallback form: Home Assistant's ha-form is not part of this harness.
+    const editor = document.createElement("life-dashboard-sleep-card-editor");
+    const slot = document.createElement("div");
+    slot.className = "slot";
+    slot.style.width = `${Number(params.get("width") || 360)}px`;
+    slot.append(editor);
+    document.body.append(slot);
+    editor.hass = makeHass({});
+    editor.setConfig({ entity: nights.iphone.state.entity_id, title: "Last night", score_entity: scoreSensor().entity_id, score_thresholds: [50, 75] });
   } else if (params.has("one")) {
     document.body.append(mount(params.get("one"), Number(params.get("width") || 600), params.get("title") ? { title: params.get("title") } : {}));
     if (params.get("hover") !== null && params.get("hover") !== undefined && document.querySelector("life-dashboard-sleep-card")) {

@@ -10,12 +10,17 @@ import {
   makeTicks,
   pickSegment,
   readNight,
+  readScore,
+  scoreBand,
+  scoreThresholds,
   stageEntities,
   summarize,
+  thresholdFields,
+  thresholdsFromFields,
   translate,
   wholePercentages,
 } from "../dist/life-dashboard-sleep-card.js";
-import { hostileString, nights } from "./fixtures.mjs";
+import { hostileString, nights, scoreSensor } from "./fixtures.mjs";
 
 const seg = (stage, start, end) => ({ stage, start, end });
 const at = (hhmm, day = "2026-11-08") => `${day}T${hhmm}:00+00:00`;
@@ -295,4 +300,124 @@ test("the sample nights have the measured shape", () => {
   const hostile = cleanSegments(nights.hostile.state.attributes.stages);
   assert.equal(hostile.length, 5);
   assert.equal(summarize(hostile).rows.reduce((sum, r) => sum + r.percent, 0), 100);
+});
+
+test("readScore shows nothing without a usable number", () => {
+  assert.equal(readScore(undefined), null);
+  assert.equal(readScore(null), null);
+  for (const state of ["unavailable", "unknown", "", "  ", "good", "67 points", "NaN", "Infinity", undefined, null]) {
+    assert.equal(readScore({ ...scoreSensor(), state }), null, String(state));
+  }
+});
+
+test("readScore rounds to a whole number and clamps to 0 to 100", () => {
+  assert.equal(readScore(scoreSensor("67")).value, 67);
+  assert.equal(readScore(scoreSensor(" 66.5 ")).value, 67);
+  assert.equal(readScore(scoreSensor("66.4")).value, 66);
+  assert.equal(readScore(scoreSensor("0")).value, 0);
+  assert.equal(readScore(scoreSensor("100")).value, 100);
+  assert.equal(readScore(scoreSensor("-12")).value, 0);
+  assert.equal(readScore(scoreSensor("140")).value, 100);
+});
+
+test("readScore takes its wording from label or quality, and never invents one", () => {
+  assert.equal(readScore(scoreSensor("67")).label, "");
+  assert.equal(readScore(scoreSensor("67", { label: " Fair " })).label, "Fair");
+  assert.equal(readScore(scoreSensor("67", { quality: "Good" })).label, "Good");
+  assert.equal(readScore(scoreSensor("67", { label: "Fair", quality: "Good" })).label, "Fair");
+  assert.equal(readScore(scoreSensor("67", { label: "", quality: "Good" })).label, "Good");
+  assert.equal(readScore(scoreSensor("67", { label: 3, quality: ["Good"] })).label, "");
+  assert.equal(readScore(scoreSensor("67", { label: hostileString })).label, hostileString);
+});
+
+test("readScore names the sensor it came from", () => {
+  assert.equal(readScore(scoreSensor("67")).name, "Sleep score");
+  assert.equal(readScore({ entity_id: "sensor.my_score", state: "67" }).name, "sensor.my_score");
+  assert.equal(
+    readScore({ entity_id: "sensor.my_score", state: "67", attributes: { friendly_name: 5 } }).name,
+    "sensor.my_score",
+  );
+});
+
+test("the score sentence is translated", () => {
+  assert.equal(
+    translate("en", "scoreLabel", { score: 67, name: "Sleep score" }),
+    "Sleep score 67 of 100, from Sleep score",
+  );
+  assert.equal(translate("nl", "scoreLabel", { score: 67, name: "Slaap" }), "Slaapscore 67 van 100, van Slaap");
+  assert.equal(translate("de-DE", "scoreLabel", { score: 67, name: "Schlaf" }), "Schlafscore 67 von 100, von Schlaf");
+});
+
+test("scoreBand colors by the default thresholds of 60 and 80", () => {
+  assert.equal(scoreBand(0), "low");
+  assert.equal(scoreBand(59), "low");
+  assert.equal(scoreBand(60), "mid");
+  assert.equal(scoreBand(79), "mid");
+  assert.equal(scoreBand(80), "high");
+  assert.equal(scoreBand(100), "high");
+});
+
+test("scoreBand follows thresholds from the config", () => {
+  assert.equal(scoreBand(49, [50, 75]), "low");
+  assert.equal(scoreBand(50, [50, 75]), "mid");
+  assert.equal(scoreBand(74, [50, 75]), "mid");
+  assert.equal(scoreBand(75, [50, 75]), "high");
+  assert.equal(scoreBand(0, [0, 100]), "mid");
+  assert.equal(scoreBand(100, [0, 100]), "high");
+});
+
+test("an empty thresholds list switches the bands off", () => {
+  assert.deepEqual(scoreThresholds([]), []);
+  for (const value of [0, 59, 60, 80, 100]) assert.equal(scoreBand(value, []), null);
+});
+
+test("invalid thresholds fall back to the default", () => {
+  const invalid = [
+    undefined, null, "60,80", 60, {}, [60], [60, 80, 90], [80, 60], [60, 60], [-1, 80], [60, 101],
+    ["60", "80"], [60, NaN], [null, 80], [60, Infinity],
+  ];
+  for (const raw of invalid) {
+    assert.deepEqual(scoreThresholds(raw), [60, 80], JSON.stringify(raw));
+    assert.equal(scoreBand(59, raw), "low");
+    assert.equal(scoreBand(60, raw), "mid");
+    assert.equal(scoreBand(80, raw), "high");
+  }
+  const given = [50, 75];
+  assert.notEqual(scoreThresholds(given), given);
+});
+
+test("thresholdFields turns the config into a switch and two borders", () => {
+  assert.deepEqual(thresholdFields(undefined), { score_color: true, score_low: 60, score_high: 80 });
+  assert.deepEqual(thresholdFields([60, 80]), { score_color: true, score_low: 60, score_high: 80 });
+  assert.deepEqual(thresholdFields([50, 75]), { score_color: true, score_low: 50, score_high: 75 });
+  assert.deepEqual(thresholdFields([]), { score_color: false, score_low: 60, score_high: 80 });
+  assert.deepEqual(thresholdFields([80, 60]), { score_color: true, score_low: 60, score_high: 80 });
+});
+
+test("thresholdsFromFields leaves the default out of the config", () => {
+  assert.equal(thresholdsFromFields({ score_color: true, score_low: 60, score_high: 80 }), undefined);
+  assert.equal(thresholdsFromFields(thresholdFields(undefined)), undefined);
+  assert.equal(thresholdsFromFields(thresholdFields([60, 80])), undefined);
+});
+
+test("thresholdsFromFields writes an empty list with the switch off", () => {
+  assert.deepEqual(thresholdsFromFields({ score_color: false, score_low: 60, score_high: 80 }), []);
+  assert.deepEqual(thresholdsFromFields({ score_color: false, score_low: 90, score_high: 10 }), []);
+  assert.deepEqual(thresholdsFromFields(thresholdFields([])), []);
+  assert.deepEqual(thresholdsFromFields({}), []);
+});
+
+test("thresholdsFromFields keeps borders of your own, there and back", () => {
+  assert.deepEqual(thresholdsFromFields({ score_color: true, score_low: 50, score_high: 75 }), [50, 75]);
+  for (const pair of [[50, 75], [0, 100], [60, 81], [59, 80], [0, 1]]) {
+    assert.deepEqual(thresholdsFromFields(thresholdFields(pair)), pair);
+    assert.deepEqual(scoreThresholds(thresholdsFromFields(thresholdFields(pair))), pair);
+  }
+});
+
+test("thresholdsFromFields reports borders that cannot be saved", () => {
+  const invalid = [[80, 60], [60, 60], [-1, 80], [60, 101], [undefined, 80], [60, undefined], [NaN, 80], ["60", "80"], [null, null]];
+  for (const [score_low, score_high] of invalid) {
+    assert.equal(thresholdsFromFields({ score_color: true, score_low, score_high }), null, `${score_low}, ${score_high}`);
+  }
 });

@@ -47,6 +47,18 @@ const shots = [
   ["empty-light", "?theme=light&one=empty&width=460", 500, 280],
   ["sleeping-dark", "?theme=dark&one=sleeping&width=460", 500, 280],
   ["twelve-hour", "?theme=light&one=android&width=620&lang=en-US&hours=am_pm", 660, 300],
+  ["score-45-wide-dark", "?theme=dark&one=iphone&width=620&score=45", 668, 304],
+  ["score-67-wide-dark", "?theme=dark&one=iphone&width=620&score=67", 668, 304],
+  ["score-88-wide-dark", "?theme=dark&one=iphone&width=620&score=88", 668, 304],
+  ["score-45-wide-light", "?theme=light&one=iphone&width=620&score=45", 668, 304],
+  ["score-67-wide-light", "?theme=light&one=iphone&width=620&score=67", 668, 304],
+  ["score-88-wide-light", "?theme=light&one=iphone&width=620&score=88", 668, 304],
+  ["score-88-phone-light", "?theme=light&one=iphone&width=360&score=88", 400, 360],
+  ["score-67-label-wide-dark", "?theme=dark&one=iphone&width=620&score=67&label=Fair", 668, 304],
+  ["score-neutral-wide-dark", "?theme=dark&one=iphone&width=620&score=67&thresholds=", 668, 304],
+  ["editor-fallback", "?theme=light&editor=1&width=360", 400, 420],
+  ["phone-iphone-light", "?theme=light&one=iphone&width=360", 400, 360],
+  ["phone-iphone-dark", "?theme=dark&one=iphone&width=360", 400, 360],
 ];
 
 const flags = ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--virtual-time-budget=6000"];

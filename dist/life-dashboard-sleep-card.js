@@ -69,6 +69,12 @@ const STRINGS = {
     noStagesBody: "{entity} has not reported any sleep stages.",
     editorEntity: "Sleep sensor",
     editorTitle: "Title (optional)",
+    editorScore: "Sleep score sensor (optional)",
+    editorScoreColor: "Color by score",
+    editorScoreLow: "Low below",
+    editorScoreHigh: "High from",
+    editorThresholdError: "Must be higher than the low value",
+    scoreLabel: "Sleep score {score} of 100, from {name}",
   },
   nl: {
     awake: "Wakker",
@@ -100,6 +106,12 @@ const STRINGS = {
     noStagesBody: "{entity} heeft nog geen slaapfasen doorgegeven.",
     editorEntity: "Slaapsensor",
     editorTitle: "Titel (optioneel)",
+    editorScore: "Sensor met slaapscore (optioneel)",
+    editorScoreColor: "Kleur op score",
+    editorScoreLow: "Laag onder",
+    editorScoreHigh: "Hoog vanaf",
+    editorThresholdError: "Moet hoger zijn dan de lage waarde",
+    scoreLabel: "Slaapscore {score} van 100, van {name}",
   },
   de: {
     awake: "Wach",
@@ -131,6 +143,12 @@ const STRINGS = {
     noStagesBody: "{entity} hat noch keine Schlafphasen gemeldet.",
     editorEntity: "Schlafsensor",
     editorTitle: "Titel (optional)",
+    editorScore: "Sensor mit Schlafscore (optional)",
+    editorScoreColor: "Nach Score einfärben",
+    editorScoreLow: "Niedrig unter",
+    editorScoreHigh: "Hoch ab",
+    editorThresholdError: "Muss höher sein als der niedrige Wert",
+    scoreLabel: "Schlafscore {score} von 100, von {name}",
   },
 };
 
@@ -301,6 +319,74 @@ export function asleepMinutes(state, summary, stateInHours = true) {
   if (!stateInHours) return summary.asleepMinutes;
   const hours = typeof state === "string" && state.trim() !== "" ? Number(state) : NaN;
   return Number.isFinite(hours) && hours >= 0 ? hours * 60 : summary.asleepMinutes;
+}
+
+/**
+ * A sleep score from the user's own sensor: a whole number from 0 to 100, with the
+ * sensor's `label` or `quality` attribute as its wording when it has one. The card
+ * never rates a night itself, so anything that is not a number yields null.
+ */
+export function readScore(stateObj) {
+  const state = stateObj?.state;
+  const number = typeof state === "string" && state.trim() !== "" ? Number(state) : NaN;
+  if (!Number.isFinite(number)) return null;
+  const attributes = stateObj.attributes ?? {};
+  const label = [attributes.label, attributes.quality]
+    .map((text) => (typeof text === "string" ? text.trim() : ""))
+    .find(Boolean);
+  const name = typeof attributes.friendly_name === "string" ? attributes.friendly_name.trim() : "";
+  return {
+    value: Math.round(Math.min(100, Math.max(0, number))),
+    label: label ?? "",
+    name: name || String(stateObj.entity_id ?? ""),
+  };
+}
+
+const DEFAULT_THRESHOLDS = [60, 80];
+
+/**
+ * Where the middle and the high band start. An empty list switches the bands off,
+ * and anything that is not two rising numbers from 0 to 100 falls back to the default.
+ */
+export function scoreThresholds(raw) {
+  if (Array.isArray(raw) && raw.length === 0) return [];
+  return isThresholdPair(raw) ? [...raw] : [...DEFAULT_THRESHOLDS];
+}
+
+function isThresholdPair(raw) {
+  return (
+    Array.isArray(raw) &&
+    raw.length === 2 &&
+    raw.every((value) => typeof value === "number" && value >= 0 && value <= 100) &&
+    raw[0] < raw[1]
+  );
+}
+
+/** `score_thresholds` as the editor's three fields: a switch and the two borders. */
+export function thresholdFields(raw) {
+  const thresholds = scoreThresholds(raw);
+  const [low, high] = thresholds.length ? thresholds : DEFAULT_THRESHOLDS;
+  return { score_color: thresholds.length > 0, score_low: low, score_high: high };
+}
+
+/**
+ * The editor's fields back to `score_thresholds`: an empty list with the switch off,
+ * undefined for the default so it stays out of the YAML, and null for borders that
+ * are not two rising numbers from 0 to 100, which the editor reports and never corrects.
+ */
+export function thresholdsFromFields({ score_color, score_low, score_high } = {}) {
+  if (!score_color) return [];
+  const pair = [score_low, score_high];
+  if (!isThresholdPair(pair)) return null;
+  return pair[0] === DEFAULT_THRESHOLDS[0] && pair[1] === DEFAULT_THRESHOLDS[1] ? undefined : pair;
+}
+
+/** The band a score falls in: "low", "mid" or "high", or null when the bands are off. */
+export function scoreBand(value, raw) {
+  const [mid, high] = scoreThresholds(raw);
+  if (mid === undefined) return null;
+  if (value >= high) return "high";
+  return value >= mid ? "mid" : "low";
 }
 
 const unitFormats = new Map();
@@ -474,6 +560,10 @@ const STYLE = `
     --_deep: var(--life-dashboard-sleep-deep, #5157cf);
     --_neutral: var(--life-dashboard-sleep-neutral, #8b94a8);
     --_ink: var(--primary-text-color, #1c1c1c);
+    --_score: var(--life-dashboard-sleep-score, var(--_ink));
+    --_score-low: var(--life-dashboard-sleep-score-low, var(--error-color, #db4437));
+    --_score-mid: var(--life-dashboard-sleep-score-mid, var(--warning-color, #ffa600));
+    --_score-high: var(--life-dashboard-sleep-score-high, var(--success-color, #43a047));
     --_muted: var(--secondary-text-color, #5f6368);
     --_hairline: var(--divider-color, rgba(127, 127, 127, 0.25));
     display: block;
@@ -491,6 +581,19 @@ const STYLE = `
   .when { text-align: end; font-size: 12.5px; line-height: 1.45; color: var(--_muted);
     font-variant-numeric: tabular-nums; flex: none; }
   .when b { display: block; font-weight: 500; color: var(--_ink); font-size: 13px; }
+
+  .lead-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .score { position: relative; flex: none; display: flex; align-items: center;
+    justify-content: center; width: 44px; height: 44px; font-size: 14px; font-weight: 500;
+    font-variant-numeric: tabular-nums; }
+  .score svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .score-track { fill: none; stroke: var(--_hairline); stroke-width: 4; }
+  .score-fill { fill: none; stroke: var(--_score); stroke-width: 4; stroke-linecap: round; }
+  .score-low { --_score: var(--_score-low); }
+  .score-mid { --_score: var(--_score-mid); }
+  .score-high { --_score: var(--_score-high); }
+  .score-label { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 12.5px; line-height: 1.3; color: var(--_muted); }
 
   .chart { display: grid; column-gap: 10px; margin-top: 14px; align-items: stretch;
     grid-template-columns: max-content minmax(0, 1fr) max-content; }
@@ -560,6 +663,7 @@ const STYLE = `
     .track { fill: none; }
     .ring { stroke: Highlight; }
     .cell-key, .tip-key { background: CanvasText; forced-color-adjust: none; }
+    .score-fill { stroke: CanvasText; }
   }
 `;
 
@@ -639,20 +743,34 @@ class LifeDashboardSleepCard extends Base {
 
   _hasChanged(hass) {
     const stateObj = hass?.states?.[this._config.entity];
+    const scoreObj = this._scoreState(hass);
     const locale = hass?.locale;
     const previous = this._seen;
-    if (previous && previous.stateObj === stateObj && previous.locale === locale) return false;
+    if (
+      previous &&
+      previous.stateObj === stateObj &&
+      previous.scoreObj === scoreObj &&
+      previous.locale === locale
+    ) {
+      return false;
+    }
     const fingerprint = JSON.stringify([
       stateObj?.state,
       stateObj?.attributes,
+      readScore(scoreObj),
       locale?.language,
       locale?.time_format,
       locale?.time_zone,
       hass?.config?.time_zone,
     ]);
     const changed = !previous || previous.fingerprint !== fingerprint;
-    this._seen = { stateObj, locale, fingerprint };
+    this._seen = { stateObj, scoreObj, locale, fingerprint };
     return changed;
+  }
+
+  _scoreState(hass) {
+    const id = this._config.score_entity;
+    return typeof id === "string" && id ? hass?.states?.[id] : undefined;
   }
 
   _render() {
@@ -689,7 +807,8 @@ class LifeDashboardSleepCard extends Base {
     const summary = summarize(segments);
     const asleep = asleepMinutes(stateObj.state, summary, night.stateInHours);
     const formats = timeFormatters(locale);
-    this._model = { segments, summary, asleep, locale, formats, direction };
+    const score = readScore(this._scoreState(hass));
+    this._model = { segments, summary, asleep, score, locale, formats, direction };
     this._renderNight(stateObj, locale);
     this._measure();
     if (this._plot) this._resize.observe(this._plot);
@@ -750,7 +869,7 @@ class LifeDashboardSleepCard extends Base {
 
   _renderNight(stateObj, locale) {
     const { language } = locale;
-    const { summary, asleep, formats, segments } = this._model;
+    const { summary, asleep, score, formats, segments } = this._model;
     const rows = summary.rows;
     const noDetail = !segments.some((segment) => BREAKDOWN.includes(segment.stage));
     // Without a breakdown awake was not measured, so 0m would claim something untrue.
@@ -758,20 +877,55 @@ class LifeDashboardSleepCard extends Base {
     const range = timeRange(language, formats, summary.start, summary.end);
     const nightLabel = formatNight(stateObj.attributes?.night, summary.end, locale);
 
+    const scoreText = score
+      ? translate(language, "scoreLabel", { score: score.value, name: score.name }) +
+        (score.label ? `. ${score.label}` : "")
+      : "";
+    const lead = el(
+      "div",
+      { class: "lead" },
+      this._config.title ? el("div", { class: "title" }, this._config.title) : null,
+      el(
+        "div",
+        { class: "hero" },
+        el("span", { class: "figure" }, formatDuration(asleep, language)),
+        el("span", { class: "unit" }, translate(language, "asleep")),
+      ),
+      score?.label ? el("div", { class: "score-label", "aria-hidden": "true" }, score.label) : null,
+    );
+    // The number is always there, so the band color is never the only carrier.
+    const ring = () => {
+      const band = scoreBand(score.value, this._config.score_thresholds);
+      return el(
+        "span",
+        {
+          class: band ? `score score-${band}` : "score",
+          role: "img",
+          "aria-label": scoreText,
+          title: scoreText,
+        },
+        svg(
+          "svg",
+          { width: 44, height: 44, viewBox: "0 0 44 44", "aria-hidden": "true" },
+          svg("circle", { class: "score-track", cx: 22, cy: 22, r: 19 }),
+          score.value > 0
+            ? svg("circle", {
+                class: "score-fill",
+                cx: 22,
+                cy: 22,
+                r: 19,
+                pathLength: 100,
+                "stroke-dasharray": `${score.value} 100`,
+              })
+            : null,
+        ),
+        score.value,
+      );
+    };
     const head = el(
       "div",
       { class: "head" },
-      el(
-        "div",
-        { class: "lead" },
-        this._config.title ? el("div", { class: "title" }, this._config.title) : null,
-        el(
-          "div",
-          { class: "hero" },
-          el("span", { class: "figure" }, formatDuration(asleep, language)),
-          el("span", { class: "unit" }, translate(language, "asleep")),
-        ),
-      ),
+      score ? el("div", { class: "lead-row" }, ring(), lead) : lead,
       el("div", { class: "when" }, el("b", {}, nightLabel), range),
     );
 
@@ -841,14 +995,15 @@ class LifeDashboardSleepCard extends Base {
           `${laneLabel(language, row.stage, segments)} ${formatDuration(row.minutes, language)}, ${row.percent}%`,
       )
       .join(". ");
+    const summaryText = translate(language, "summaryLabel", {
+      date: nightLabel,
+      range,
+      duration: formatDuration(asleep, language),
+      stages: stagesText,
+    });
     const region = el("div", {
       role: "group",
-      "aria-label": translate(language, "summaryLabel", {
-        date: nightLabel,
-        range,
-        duration: formatDuration(asleep, language),
-        stages: stagesText,
-      }),
+      "aria-label": score ? `${summaryText}. ${scoreText}` : summaryText,
     });
     region.append(head, chart, totals);
     if (noDetail) region.append(el("p", { class: "note" }, translate(language, "noDetail")));
@@ -1130,15 +1285,21 @@ class LifeDashboardSleepCard extends Base {
   }
 }
 
+const THRESHOLD_FIELDS = ["score_color", "score_low", "score_high"];
+
 class LifeDashboardSleepCardEditor extends Base {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
     this._config = {};
+    // Borders that cannot be saved yet stay here, so the form keeps what was typed.
+    this._draft = null;
   }
 
   setConfig(config) {
+    const before = JSON.stringify(this._config.score_thresholds);
     this._config = { ...config };
+    if (JSON.stringify(this._config.score_thresholds) !== before) this._draft = null;
     this._render();
   }
 
@@ -1151,23 +1312,46 @@ class LifeDashboardSleepCardEditor extends Base {
     this._render();
   }
 
+  _fields() {
+    return this._draft ?? thresholdFields(this._config.score_thresholds);
+  }
+
   _schema() {
     const ids = stageEntities(this._hass).map((state) => state.entity_id);
     const current = this._config.entity;
     if (current && !ids.includes(current)) ids.push(current);
-    return [
+    const schema = [
       {
         name: "entity",
         required: true,
         selector: { entity: ids.length ? { include_entities: ids } : { domain: "sensor" } },
       },
       { name: "title", selector: { text: {} } },
+      { name: "score_entity", selector: { entity: { domain: "sensor" } } },
     ];
+    if (!this._config.score_entity) return schema;
+    schema.push({ name: "score_color", selector: { boolean: {} } });
+    if (this._fields().score_color) {
+      const border = { number: { min: 0, max: 100, step: 1, mode: "box" } };
+      schema.push({ name: "score_low", selector: border }, { name: "score_high", selector: border });
+    }
+    return schema;
+  }
+
+  _translate(key) {
+    return translate(this._hass?.locale?.language || this._hass?.language, key);
   }
 
   _label(name) {
-    const language = this._hass?.locale?.language || this._hass?.language;
-    return translate(language, name === "entity" ? "editorEntity" : "editorTitle");
+    const keys = {
+      entity: "editorEntity",
+      title: "editorTitle",
+      score_entity: "editorScore",
+      score_color: "editorScoreColor",
+      score_low: "editorScoreLow",
+      score_high: "editorScoreHigh",
+    };
+    return this._translate(keys[name]);
   }
 
   _emit(config) {
@@ -1177,15 +1361,33 @@ class LifeDashboardSleepCardEditor extends Base {
     );
   }
 
+  // Takes the form's values, which mix card options with the three threshold fields.
+  _change(value) {
+    const config = { ...this._config };
+    const fields = { ...this._fields() };
+    for (const [name, entry] of Object.entries(value)) {
+      if (THRESHOLD_FIELDS.includes(name)) fields[name] = entry;
+      else config[name] = entry;
+    }
+    fields.score_color = Boolean(fields.score_color);
+    const thresholds = thresholdsFromFields(fields);
+    this._draft = thresholds === null ? fields : null;
+    if (thresholds === undefined) delete config.score_thresholds;
+    else if (thresholds !== null) config.score_thresholds = thresholds;
+    this._emit(config);
+    this._render();
+  }
+
   _render() {
     if (!this.shadowRoot || !this.isConnected) return;
     if (customElements.get("ha-form")) {
       if (!this._form) {
         this._form = document.createElement("ha-form");
         this._form.computeLabel = (item) => this._label(item.name);
+        this._form.computeError = (error) => this._translate(error);
         this._form.addEventListener("value-changed", (event) => {
           event.stopPropagation();
-          this._emit({ ...this._config, ...event.detail.value });
+          this._change(event.detail.value);
         });
         this.shadowRoot.replaceChildren(this._form);
       }
@@ -1196,25 +1398,73 @@ class LifeDashboardSleepCardEditor extends Base {
         this._schemaKey = schemaKey;
         this._form.schema = schema;
       }
-      this._form.data = this._config;
+      this._form.data = { ...this._config, ...this._fields() };
+      this._form.error = this._draft ? { score_high: "editorThresholdError" } : undefined;
       return;
     }
-    if (this._waiting) return;
+    if (this._waiting) {
+      this._sync?.();
+      return;
+    }
     this._waiting = true;
     customElements.whenDefined("ha-form").then(() => this._render());
-    const field = (name) => {
-      const input = el("input", { type: "text", "aria-label": this._label(name) });
-      input.value = this._config[name] ?? "";
-      input.addEventListener("change", () => this._emit({ ...this._config, [name]: input.value }));
-      return el(
+    const row = (name, input) =>
+      el(
         "label",
         { style: "display:block;margin:8px 0;font:inherit" },
         this._label(name),
         el("br"),
         input,
       );
+    const texts = {};
+    const field = (name) => {
+      texts[name] = el("input", { type: "text", "aria-label": this._label(name) });
+      texts[name].addEventListener("change", () => this._change({ [name]: texts[name].value }));
+      return row(name, texts[name]);
     };
-    this.shadowRoot.replaceChildren(field("entity"), field("title"));
+    const color = el("input", { type: "checkbox" });
+    color.addEventListener("change", () => this._change({ score_color: color.checked }));
+    const border = (name) => {
+      const input = el("input", {
+        type: "number",
+        min: 0,
+        max: 100,
+        step: 1,
+        "aria-label": this._label(name),
+      });
+      input.addEventListener("change", () =>
+        this._change({ [name]: input.value === "" ? undefined : Number(input.value) }),
+      );
+      return input;
+    };
+    const low = border("score_low");
+    const high = border("score_high");
+    const error = el("p", {
+      role: "alert",
+      style: "margin:4px 0;font:inherit;color:var(--error-color, #db4437)",
+    });
+    this._sync = () => {
+      const fields = this._fields();
+      for (const [name, input] of Object.entries(texts)) input.value = this._config[name] ?? "";
+      color.checked = fields.score_color;
+      low.value = fields.score_low ?? "";
+      high.value = fields.score_high ?? "";
+      const scored = Boolean(this._config.score_entity);
+      color.disabled = !scored;
+      low.disabled = !scored || !color.checked;
+      high.disabled = low.disabled;
+      error.textContent = this._draft ? this._translate("editorThresholdError") : "";
+    };
+    this.shadowRoot.replaceChildren(
+      field("entity"),
+      field("title"),
+      field("score_entity"),
+      el("label", { style: "display:block;margin:8px 0;font:inherit" }, color, " ", this._label("score_color")),
+      row("score_low", low),
+      row("score_high", high),
+      error,
+    );
+    this._sync();
   }
 }
 
