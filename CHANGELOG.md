@@ -6,9 +6,11 @@ All notable changes to this card are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-02
+
 ### Added
 
-- Hungarian translation
+- Hungarian translation by @P3rz1o in [#11](https://github.com/owen282000/life-dashboard-sleep-card/pull/11)
 
 ## [1.1.0] - 2026-11-29
 
