@@ -209,6 +209,8 @@ test("localeSettings follows the Home Assistant time format and zone", () => {
 test("translate falls back to English", () => {
   assert.equal(translate("fr", "deep"), "Deep");
   assert.equal(translate("nl-BE", "deep"), "Diep");
+  assert.equal(translate("hu", "deep"), "Mély");
+  assert.equal(translate("hu-HU", "missingBody", { entity: "sensor.x" }).includes("sensor.x"), true);
   assert.equal(translate("en", "missingBody", { entity: "sensor.x" }).startsWith("sensor.x"), true);
 });
 
@@ -346,6 +348,7 @@ test("the score sentence is translated", () => {
   );
   assert.equal(translate("nl", "scoreLabel", { score: 67, name: "Slaap" }), "Slaapscore 67 van 100, van Slaap");
   assert.equal(translate("de-DE", "scoreLabel", { score: 67, name: "Schlaf" }), "Schlafscore 67 von 100, von Schlaf");
+  assert.equal(translate("hu", "scoreLabel", { score: 67, name: "Alvás" }), "Alváspontszám: 67 / 100, forrás: Alvás");
 });
 
 test("scoreBand colors by the default thresholds of 60 and 80", () => {

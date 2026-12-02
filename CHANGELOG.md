@@ -6,6 +6,10 @@ All notable changes to this card are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Hungarian translation
+
 ## [1.1.0] - 2026-11-29
 
 ### Added
